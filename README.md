@@ -74,6 +74,10 @@ returns `Ok(None)` for empty tools or `tool_choice=none`.
 See `examples/custom_builder.rs` for a custom `StructuralTagBuilder`
 implementation.
 
+Callers that build a `format::Format` themselves can match a model's control
+markers as their dedicated tokens, as `StructuralTagOptions::with_token_markers`
+does, with `bind_marker_tokens`.
+
 ## Reasoning, call limits, and region budgets
 
 `StructuralTagOptions` supports `ReasoningMode::{Enabled, Disabled, Auto}`.

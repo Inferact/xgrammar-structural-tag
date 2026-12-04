@@ -21,6 +21,9 @@ serving stack.
   build `Format`s directly (model-owned grammars) get the same validation and
   filtering as `build_structural_tag`. Keep `StructuralTagContext` construction
   private: it carries `options.reasoning`, which full-output grammars avoid.
+- `bind_marker_tokens` is public so callers that build `Format`s directly can
+  match marker tokens the way `StructuralTagOptions::token_markers` does. It is
+  a Rust-only public helper: upstream keeps `_bind_marker_tokens` private.
 
 ## Relationship To Upstream xgrammar
 

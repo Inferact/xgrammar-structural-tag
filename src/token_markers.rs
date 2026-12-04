@@ -2,35 +2,63 @@
 
 use crate::error::{Error, Result};
 use crate::format::{
-    AnyTokensFormat, EndBoundary, Format, SequenceFormat, StructuralTag, TagBoundary, TagFormat,
-    TokenBoundary, TokenTriggeredTagsFormat, TokenValue, TriggeredTagsFormat,
+    AnyTokensFormat, EndBoundary, Format, SequenceFormat, TagBoundary, TagFormat, TokenBoundary,
+    TokenTriggeredTagsFormat, TokenValue, TriggeredTagsFormat,
 };
 
 /// Match the given marker strings as their dedicated tokens instead of as text.
 ///
+/// `markers` are strings that are single tokens in the target tokenizer; empty strings are ignored,
+/// and a format without markers is returned unchanged. [`build_structural_tag`] applies this with
+/// the builder's [`marker_tokens`] when [`token_markers`] is set; call it directly for formats built
+/// by hand.
+///
 /// Markers in triggers, tag `begin`/`end` and constant strings become token formats; the
-/// surrounding text is kept, and markers inside schema-driven content stay strings. Free text under
-/// a token end becomes [`AnyTokensFormat`] (its excludes must be markers), and in token-triggered
-/// free text marker excludes become token-level (other excludes are dropped), so free text may
-/// contain a marker spelled from sub-tokens: use this only with parsers that recognize markers by
-/// token ID. Markers under a [`Format::Repeat`] stay strings, because token formats beneath it are
-/// not resolved against the tokenizer.
+/// surrounding text is kept, and markers inside schema-driven content stay strings. Triggered tags
+/// whose triggers and tag begins all start with the same marker dispatch on that marker token
+/// ([`Format::TokenTriggeredTags`]). Free text under a token end becomes [`AnyTokensFormat`] (its
+/// excludes must be markers), and in token-triggered free text marker excludes become token-level
+/// (other excludes are dropped), so free text may contain a marker spelled from sub-tokens: use this
+/// only with parsers that recognize markers by token ID, and compile the result with a
+/// tokenizer-configured grammar compiler. Markers under a [`Format::Repeat`] stay strings, because
+/// token formats beneath it are not resolved against the tokenizer.
+///
+/// ```
+/// use xgrammar_structural_tag::bind_marker_tokens;
+/// use xgrammar_structural_tag::format::{Format, TokenBoundary};
+///
+/// let reasoning = Format::tag("<think>", Format::any_text_excluding(&["<think>"]), "</think>");
+/// assert_eq!(
+///     bind_marker_tokens(reasoning, &["<think>", "</think>"])?,
+///     Format::tag(
+///         TokenBoundary::new("<think>"),
+///         Format::any_tokens_excluding(&["<think>"]),
+///         TokenBoundary::new("</think>"),
+///     ),
+/// );
+/// # Ok::<(), xgrammar_structural_tag::Error>(())
+/// ```
 ///
 /// # Errors
 ///
 /// Returns [`Error::UnbindableTokenMarkers`] for a token end over a repeat or dispatch format, a
 /// list-valued `end` with an alternative ending in a marker, or free text under a token end that
-/// cannot become token-level.
-pub(crate) fn bind_marker_tokens(tag: StructuralTag, markers: &[&str]) -> Result<StructuralTag> {
+/// cannot become token-level: string-triggered tags, or free text with a non-marker exclude or a
+/// character budget.
+///
+/// [`build_structural_tag`]: crate::build_structural_tag
+/// [`marker_tokens`]: crate::builders::StructuralTagBuilder::marker_tokens
+/// [`token_markers`]: crate::builders::StructuralTagOptions::token_markers
+pub fn bind_marker_tokens(format: Format, markers: &[&str]) -> Result<Format> {
     let mut markers: Vec<&str> = markers.iter().copied().filter(|m| !m.is_empty()).collect();
     // Longest first, so a marker that extends another marker wins.
     markers.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
     markers.dedup();
     if markers.is_empty() {
-        return Ok(tag);
+        return Ok(format);
     }
     let binder = MarkerBinder { markers };
-    Ok(StructuralTag::new(binder.bind(tag.format)?))
+    binder.bind(format)
 }
 
 struct MarkerBinder<'a> {
@@ -302,7 +330,7 @@ mod tests {
     const MARKERS: &[&str] = &["<think>", "</think>", "<tool_call>", "</tool_call>"];
 
     fn bind(format: Format) -> Result<Format> {
-        bind_marker_tokens(StructuralTag::new(format), MARKERS).map(|tag| tag.format)
+        bind_marker_tokens(format, MARKERS)
     }
 
     #[test]

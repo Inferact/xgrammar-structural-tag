@@ -110,6 +110,7 @@ pub use builders::{build_optional_structural_tag, build_structural_tag};
 pub use error::{Error, Result};
 pub use format::StructuralTag;
 pub use model::Model;
+pub use token_markers::bind_marker_tokens;
 pub use tool::{
     AllowedToolRef, AllowedToolsMode, BuiltinToolParam, FunctionDefinition, FunctionToolParam,
     NormalizedToolChoice, ToolChoice, ToolParam, normalize_tool_choice,

@@ -242,7 +242,9 @@ pub fn build_structural_tag(
         options,
     })?;
     match markers {
-        Some(markers) => crate::token_markers::bind_marker_tokens(tag, markers),
+        Some(markers) => {
+            crate::token_markers::bind_marker_tokens(tag.format, markers).map(StructuralTag::new)
+        }
         None => Ok(tag),
     }
 }
