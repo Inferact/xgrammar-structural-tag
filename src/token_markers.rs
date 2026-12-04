@@ -3,7 +3,7 @@
 use crate::error::{Error, Result};
 use crate::format::{
     AnyTokensFormat, EndBoundary, Format, SequenceFormat, StructuralTag, TagBoundary, TagFormat,
-    TokenBoundary, TokenFormat, TokenTriggeredTagsFormat, TokenValue, TriggeredTagsFormat,
+    TokenBoundary, TokenTriggeredTagsFormat, TokenValue, TriggeredTagsFormat,
 };
 
 /// Match the given marker strings as their dedicated tokens instead of as text.
@@ -35,12 +35,6 @@ pub(crate) fn bind_marker_tokens(tag: StructuralTag, markers: &[&str]) -> Result
 
 struct MarkerBinder<'a> {
     markers: Vec<&'a str>,
-}
-
-fn token(marker: &str) -> Format {
-    Format::Token(TokenFormat {
-        token: TokenValue::Text(marker.to_string()),
-    })
 }
 
 fn unbindable(reason: impl Into<String>) -> Error {
@@ -130,7 +124,7 @@ impl MarkerBinder<'_> {
             if index > 0 {
                 parts.push(Format::const_string(&text[..index]));
             }
-            parts.push(token(marker));
+            parts.push(Format::token(marker));
             text = &text[index + marker.len()..];
         }
         parts
@@ -350,13 +344,7 @@ mod tests {
             bound.end,
             EndBoundary::Token(TokenBoundary::new("</think>"))
         );
-        assert_eq!(
-            *bound.content,
-            Format::AnyTokens(AnyTokensFormat {
-                exclude_tokens: vec![TokenValue::Text("<think>".to_string())],
-                max_tokens: None,
-            })
-        );
+        assert_eq!(*bound.content, Format::any_tokens_excluding(&["<think>"]));
     }
 
     #[test]

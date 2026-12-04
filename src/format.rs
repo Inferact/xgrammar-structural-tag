@@ -31,6 +31,10 @@ impl From<String> for TokenValue {
     }
 }
 
+fn token_values(tokens: &[impl Into<TokenValue> + Clone]) -> Vec<TokenValue> {
+    tokens.iter().cloned().map(Into::into).collect()
+}
+
 /// How the schema-constrained content of a [`JsonSchemaFormat`] is rendered.
 ///
 /// Most models emit JSON arguments, but several tool-call syntaxes wrap the
@@ -497,6 +501,37 @@ pub struct TokenTriggeredTagsFormat {
     pub stop_after_first: bool,
 }
 
+impl TokenTriggeredTagsFormat {
+    /// Build a token-triggered-tags format with optional tags and unrestricted tokens.
+    pub fn new(trigger_tokens: &[impl Into<TokenValue> + Clone], tags: Vec<TagFormat>) -> Self {
+        Self {
+            trigger_tokens: token_values(trigger_tokens),
+            tags,
+            exclude_tokens: vec![],
+            at_least_one: false,
+            stop_after_first: false,
+        }
+    }
+
+    /// Set tokens excluded from free token regions.
+    pub fn with_exclude_tokens(mut self, exclude_tokens: &[impl Into<TokenValue> + Clone]) -> Self {
+        self.exclude_tokens = token_values(exclude_tokens);
+        self
+    }
+
+    /// Set whether to stop after the first tag is produced.
+    pub fn with_stop_after_first(mut self, stop_after_first: bool) -> Self {
+        self.stop_after_first = stop_after_first;
+        self
+    }
+
+    /// Require at least one triggered tag.
+    pub fn require_at_least_one(mut self) -> Self {
+        self.at_least_one = true;
+        self
+    }
+}
+
 /// A format that matches zero, one, or more tags separated by a fixed
 /// separator, with no other text allowed.
 ///
@@ -690,6 +725,26 @@ impl Format {
         })
     }
 
+    /// Build a single-token format from a token ID or token string.
+    pub fn token(token: impl Into<TokenValue>) -> Self {
+        Self::Token(TokenFormat {
+            token: token.into(),
+        })
+    }
+
+    /// Build an arbitrary tokens format.
+    pub fn any_tokens() -> Self {
+        Self::AnyTokens(AnyTokensFormat::default())
+    }
+
+    /// Build an arbitrary tokens format with excluded token IDs or token strings.
+    pub fn any_tokens_excluding(exclude_tokens: &[impl Into<TokenValue> + Clone]) -> Self {
+        Self::AnyTokens(AnyTokensFormat {
+            exclude_tokens: token_values(exclude_tokens),
+            ..Default::default()
+        })
+    }
+
     /// Build a regex format.
     pub fn regex(pattern: impl Into<String>) -> Self {
         Self::Regex(RegexFormat {
@@ -724,6 +779,14 @@ impl Format {
     /// Build a triggered-tags format.
     pub fn triggered_tags(triggers: &[&str], tags: Vec<TagFormat>) -> Self {
         Self::TriggeredTags(TriggeredTagsFormat::new(triggers, tags))
+    }
+
+    /// Build a token-triggered-tags format.
+    pub fn token_triggered_tags(
+        trigger_tokens: &[impl Into<TokenValue> + Clone],
+        tags: Vec<TagFormat>,
+    ) -> Self {
+        Self::TokenTriggeredTags(TokenTriggeredTagsFormat::new(trigger_tokens, tags))
     }
 
     /// Build tags with a separator.
@@ -822,16 +885,11 @@ mod tests {
         round_trip(Format::const_string("x"));
         round_trip(Format::json_schema(json!({"type": "object"})));
         round_trip(Format::any_text_excluding(&["</x>"]));
-        round_trip(Format::Token(TokenFormat {
-            token: TokenValue::Id(1),
-        }));
+        round_trip(Format::token(1));
         round_trip(Format::ExcludeToken(ExcludeTokenFormat {
             exclude_tokens: vec![TokenValue::Text("</x>".to_string())],
         }));
-        round_trip(Format::AnyTokens(AnyTokensFormat {
-            exclude_tokens: vec![TokenValue::Id(2)],
-            ..Default::default()
-        }));
+        round_trip(Format::any_tokens_excluding(&[2]));
         round_trip(Format::grammar("root ::= \"x\"", GrammarSyntax::Ebnf));
         round_trip(Format::grammar("start: \"x\"", GrammarSyntax::Lark));
         round_trip(Format::regex("[a-z]+"));
@@ -842,17 +900,17 @@ mod tests {
         ]));
         round_trip(Format::Tag(tag.clone()));
         round_trip(Format::triggered_tags(&["<x>"], vec![tag.clone()]));
-        round_trip(Format::TokenTriggeredTags(TokenTriggeredTagsFormat {
-            trigger_tokens: vec![TokenValue::Text("<x>".to_string())],
-            tags: vec![TagFormat::new(
-                TokenBoundary::new("<x>"),
-                Format::any_text(),
-                TokenBoundary::new("</x>"),
-            )],
-            exclude_tokens: vec![],
-            at_least_one: true,
-            stop_after_first: false,
-        }));
+        round_trip(Format::TokenTriggeredTags(
+            TokenTriggeredTagsFormat::new(
+                &["<x>"],
+                vec![TagFormat::new(
+                    TokenBoundary::new("<x>"),
+                    Format::any_text(),
+                    TokenBoundary::new("</x>"),
+                )],
+            )
+            .require_at_least_one(),
+        ));
         round_trip(Format::tags_with_separator(
             vec![tag.clone()],
             "\n",
@@ -876,6 +934,62 @@ mod tests {
             r#loop: true,
             exclude_tokens: vec![TokenValue::Id(3)],
         }));
+    }
+
+    #[test]
+    fn token_shorthands_accept_token_ids_and_strings() {
+        let to_value = |format: Format| serde_json::to_value(format).unwrap();
+        assert_eq!(
+            to_value(Format::token(7)),
+            json!({"type": "token", "token": 7})
+        );
+        assert_eq!(
+            to_value(Format::token("<x>")),
+            json!({"type": "token", "token": "<x>"})
+        );
+        assert_eq!(
+            to_value(Format::any_tokens()),
+            json!({"type": "any_tokens", "exclude_tokens": [], "max_tokens": null})
+        );
+        assert_eq!(
+            to_value(Format::any_tokens_excluding(&[
+                TokenValue::from(1),
+                TokenValue::from("</x>"),
+            ])),
+            json!({"type": "any_tokens", "exclude_tokens": [1, "</x>"], "max_tokens": null})
+        );
+        let tag = TagFormat::new(
+            TokenBoundary::new(9),
+            Format::any_tokens(),
+            TokenBoundary::new("</x>"),
+        );
+        assert_eq!(
+            to_value(Format::token_triggered_tags(&[9], vec![tag.clone()])),
+            json!({
+                "type": "token_triggered_tags",
+                "trigger_tokens": [9],
+                "tags": [to_value(Format::Tag(tag.clone()))],
+                "exclude_tokens": [],
+                "at_least_one": false,
+                "stop_after_first": false,
+            })
+        );
+        assert_eq!(
+            to_value(Format::TokenTriggeredTags(
+                TokenTriggeredTagsFormat::new(&[9], vec![tag.clone()])
+                    .with_exclude_tokens(&["</x>"])
+                    .with_stop_after_first(true)
+                    .require_at_least_one(),
+            )),
+            json!({
+                "type": "token_triggered_tags",
+                "trigger_tokens": [9],
+                "tags": [to_value(Format::Tag(tag))],
+                "exclude_tokens": ["</x>"],
+                "at_least_one": true,
+                "stop_after_first": true,
+            })
+        );
     }
 
     #[test]
