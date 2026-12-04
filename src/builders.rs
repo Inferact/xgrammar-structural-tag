@@ -91,7 +91,7 @@ pub struct StructuralTagOptions {
     /// tokens instead of as strings, for output parsers that recognize the markers by token ID.
     ///
     /// Requires a builder that declares [`StructuralTagBuilder::marker_tokens`] (built in:
-    /// `glm_4_7`, `qwen_3`, `qwen_3_5` and `qwen_3_coder`), and a tokenizer-configured grammar
+    /// `glm_4_7`, `mimo`, `qwen_3`, `qwen_3_5` and `qwen_3_coder`), and a tokenizer-configured grammar
     /// compiler.
     pub token_markers: bool,
 }
@@ -499,7 +499,13 @@ mod tests {
             build_structural_tag(Model::Llama, &[tool("search")], ToolChoice::auto(), options),
             Err(crate::Error::TokenMarkersUnsupported)
         ));
-        for model in [Model::Qwen3, Model::Qwen35, Model::Qwen3Coder, Model::Glm47] {
+        for model in [
+            Model::Qwen3,
+            Model::Qwen35,
+            Model::Qwen3Coder,
+            Model::Glm47,
+            Model::Mimo,
+        ] {
             let tag = build_structural_tag(
                 model.builder(),
                 &[tool("search")],
@@ -512,6 +518,70 @@ mod tests {
                 "{model}"
             );
         }
+    }
+
+    #[test]
+    fn mimo_token_markers_bind_compact_call_and_reasoning() {
+        let options = StructuralTagOptions::default().with_token_markers(true);
+        let forced = build_structural_tag(
+            Model::Mimo,
+            &[tool("search")],
+            ToolChoice::function("search"),
+            options.with_reasoning(false),
+        )
+        .unwrap();
+        let schema = json!({
+            "type": "object",
+            "properties": { "q": { "type": "string" } },
+            "required": ["q"]
+        });
+        assert_eq!(
+            serde_json::to_value(forced).unwrap()["format"],
+            json!({
+                "type": "tag",
+                "begin": {"type": "token", "token": "<tool_call>"},
+                "content": {"type": "sequence", "elements": [
+                    {"type": "const_string", "value": "<function=search>"},
+                    {
+                        "type": "json_schema",
+                        "json_schema": schema,
+                        "style": "qwen_xml",
+                        "any_order": false,
+                        "max_whitespace_cnt": null,
+                        "excludes": []
+                    },
+                    {"type": "const_string", "value": "</function>"},
+                ]},
+                "end": {"type": "token", "token": "</tool_call>"},
+            })
+        );
+
+        // The reasoning body under the `</think>` token excludes only marker tokens; the
+        // string-level `<function=` exclude would make the binding fail.
+        let required = build_structural_tag(
+            Model::Mimo,
+            &[tool("search")],
+            ToolChoice::required(),
+            options,
+        )
+        .unwrap();
+        let elements = &serde_json::to_value(required).unwrap()["format"]["elements"];
+        assert_eq!(
+            elements[0],
+            json!({
+                "type": "tag",
+                "begin": {"type": "token", "token": "<think>"},
+                "content": {
+                    "type": "any_tokens",
+                    "exclude_tokens": ["<think>", "</think>", "<tool_call>", "</tool_call>"],
+                    "max_tokens": null
+                },
+                "end": {"type": "token", "token": "</think>"},
+            })
+        );
+        assert_eq!(elements[1]["type"], "token_triggered_tags");
+        assert_eq!(elements[1]["trigger_tokens"], json!(["<tool_call>"]));
+        assert_eq!(elements[1]["at_least_one"], true);
     }
 
     #[test]

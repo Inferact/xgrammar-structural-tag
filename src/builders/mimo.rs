@@ -16,6 +16,9 @@ impl StructuralTagBuilder for MimoBuilder {
     fn build(&self, ctx: StructuralTagContext<'_>) -> Result<StructuralTag> {
         Ok(build_mimo(ctx.function_tools, ctx.tool_choice, ctx.options))
     }
+    fn marker_tokens(&self) -> Option<&'static [&'static str]> {
+        Some(super::qwen_35::QWEN_MARKER_TOKENS)
+    }
 }
 
 fn mimo_tool_tag(tool: &FunctionToolParam, options: super::StructuralTagOptions) -> TagFormat {
@@ -42,6 +45,9 @@ fn mimo_tool_tag(tool: &FunctionToolParam, options: super::StructuralTagOptions)
 /// `<think>...</think>` block. When thinking is disabled the template renders `<think></think>`
 /// into the prompt; use disabled reasoning there, also when the serving engine manages reasoning
 /// itself.
+///
+/// With [`token_markers`](super::StructuralTagOptions::token_markers), the reasoning block excludes
+/// only the marker tokens: its token-level text cannot exclude the `<function=` string.
 pub(super) fn build_mimo(
     tools: &[FunctionToolParam],
     choice: BuilderToolChoice,
@@ -64,6 +70,11 @@ pub(super) fn build_mimo(
             .iter()
             .map(|tool| mimo_tool_tag(tool, options))
             .collect::<Vec<_>>()
+    };
+    let reasoning_excludes = if options.token_markers {
+        super::qwen_35::QWEN_MARKER_TOKENS
+    } else {
+        REASONING_EXCLUDES
     };
     let suffix = match choice {
         BuilderToolChoice::Auto if tools.is_empty() => {
@@ -89,7 +100,7 @@ pub(super) fn build_mimo(
             false,
             THINK_TAG_BEGIN,
             THINK_TAG_END,
-            REASONING_EXCLUDES,
+            reasoning_excludes,
             "",
         ),
         suffix,
